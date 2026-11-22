@@ -8,4 +8,4 @@ scipy
 torch
 torchvision
 tqdm
-wandb=0.28.1
+wandb==0.28.1
