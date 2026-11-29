@@ -127,7 +127,6 @@ def train_single_epoch(train_context, epoch):
                 n_log = min(max_images_to_log, imgs_resized.shape[0])
                 saver.log_samples_2d(imgs_resized[:n_log].detach(), pred_2d[:n_log].detach(), gt_2d[:n_log].detach(), step=epoch, name=f"batch_{ix}", phase='train')
 
-            
             dice_metric_include_background(onehot_masks, onehot_gts)
             dice_metric_exclude_background(onehot_masks, onehot_gts)
             dice_include_background = dice_metric_include_background.aggregate().item()
@@ -165,21 +164,22 @@ def train_single_epoch(train_context, epoch):
             # NEW: Auxiliary boundary loss
             # ═══════════════════════════════════════════════════════
             if use_boundary_loss:
-                # Get prediction probability (polyp channel)
-                if masks.shape[1] == 2:
-                    pred_prob = torch.sigmoid(masks[:, 1:2])  # polyp channel
-                else:  # masks.shape[1] == 1
-                    pred_prob = torch.sigmoid(masks)
-                
-                # GT mask (binary, already in gts_resized)
-                gt_binary = gts_resized  # [B, 1, H, W]
-                
-                # Compute boundary loss
-                loss_b = boundary_loss_fn(pred_prob, gt_binary)
-                
+                with torch.autocast('cuda', enabled=False):
+                    # Get prediction probability (polyp channel)
+                    if masks.shape[1] == 2:
+                        pred_prob = torch.sigmoid(masks[:, 1:2].float())  # polyp channel
+                    else:  # masks.shape[1] == 1
+                        pred_prob = torch.sigmoid(masks.float())
+                    
+                    # GT mask (binary, already in gts_resized)
+                    gt_binary = gts_resized  # [B, 1, H, W]
+                    
+                    # Compute boundary loss
+                    loss_b = boundary_loss_fn(pred_prob, gt_binary)
+                    
                 # Add to total loss
                 loss = loss + boundary_weight * loss_b
-            # ═══════════════════════════════════════════════════════
+                # ═══════════════════════════════════════════════════════
             
             loss_list.append(loss.item())
 
