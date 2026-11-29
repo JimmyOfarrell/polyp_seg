@@ -51,6 +51,17 @@ def train_single_epoch(train_context, epoch):
     elif criterion_name == 'dice_ce': criterion = DiceCELoss(include_background=include_bg, sigmoid=apply_sigm)
     else: raise ValueError(f"Unsupported criterion '{criterion_name}'. Choose from: 'dice', 'dice_ce'.")
 
+    # ═══════════════════════════════════════════════════════
+    # NEW: Boundary Loss setup
+    # ═══════════════════════════════════════════════════════
+    use_boundary_loss = args.get('use_boundary_loss', False)
+    if use_boundary_loss:
+        from utils.boundary_loss import BoundaryLoss
+        boundary_loss_fn = BoundaryLoss(kernel_size=args.get('boundary_kernel_size', 3), loss_weight=1.0)
+        boundary_weight = args.get('boundary_loss_weight', 0.3)
+        print(f"[TRAIN] Boundary loss enabled | weight={boundary_weight} | kernel={args.get('boundary_kernel_size', 3)}")
+    # ═══════════════════════════════════════════════════════
+
     total_batches = len(train_dataloader)
     dice_list_incl, dice_list_excl = [], []
     iou_list_incl, iou_list_excl = [], []
@@ -149,6 +160,26 @@ def train_single_epoch(train_context, epoch):
                     loss = alpha * loss_sam + (1 - alpha) * loss_gt
                 else: raise ValueError(f"Unsupported loss_type '{loss_type}'. Choose from: 'gt', 'sam', 'mixed'.")
             else: raise ValueError(f"Unexpected mask channels: {masks.shape[1]}")
+
+            # ═══════════════════════════════════════════════════════
+            # NEW: Auxiliary boundary loss
+            # ═══════════════════════════════════════════════════════
+            if use_boundary_loss:
+                # Get prediction probability (polyp channel)
+                if masks.shape[1] == 2:
+                    pred_prob = torch.sigmoid(masks[:, 1:2])  # polyp channel
+                else:  # masks.shape[1] == 1
+                    pred_prob = torch.sigmoid(masks)
+                
+                # GT mask (binary, already in gts_resized)
+                gt_binary = gts_resized  # [B, 1, H, W]
+                
+                # Compute boundary loss
+                loss_b = boundary_loss_fn(pred_prob, gt_binary)
+                
+                # Add to total loss
+                loss = loss + boundary_weight * loss_b
+            # ═══════════════════════════════════════════════════════
             
             loss_list.append(loss.item())
 

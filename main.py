@@ -485,6 +485,10 @@ For usage examples, see README.md
     parser.add_argument('--threshold_discretize', type=float, default=0.5, help='Threshold for binarization')
     parser.add_argument('--include_background', type=str2bool, default=False, help='Include background class in loss')
     parser.add_argument('--criterion', type=str, default='dice_ce', choices=['dice', 'dice_ce'], help='Loss function')
+    # Boundary Loss
+    parser.add_argument('--use_boundary_loss', type=str2bool, default=False, help='Use auxiliary boundary loss for boundary-aware training')
+    parser.add_argument('--boundary_loss_weight', type=float, default=0.3, help='Weight for boundary loss (lambda in total_loss = main + lambda * boundary)')
+    parser.add_argument('--boundary_kernel_size', type=int, default=3, help='Kernel size for morphological boundary extraction (3 or 5)')
     parser.add_argument('--norm_mode', type=str, default='minmax', choices=['minmax', 'sigmoid'], help='Normalization mode for SAM output in Phase 1')
     parser.add_argument('--save_train_images', type=str2bool, default=True, help='Save training images to WandB')
     parser.add_argument('--save_val_images', type=str2bool, default=True, help='Save validation images to WandB')
