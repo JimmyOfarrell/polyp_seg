@@ -484,7 +484,7 @@ For usage examples, see README.md
     parser.add_argument('--best_metric', type=str, default='dice_exclude_background', choices=['dice_exclude_background', 'dice_include_background', 'iou_exclude_background', 'iou_include_background'], help='Best metric')
     parser.add_argument('--threshold_discretize', type=float, default=0.5, help='Threshold for binarization')
     parser.add_argument('--include_background', type=str2bool, default=False, help='Include background class in loss')
-    parser.add_argument('--criterion', type=str, default='dice_ce', choices=['dice', 'dice_ce'], help='Loss function')
+    parser.add_argument('--criterion', type=str, default='dice_ce', help='Loss function')
     # Boundary Loss
     parser.add_argument('--use_boundary_loss', type=str2bool, default=False, help='Use auxiliary boundary loss for boundary-aware training')
     parser.add_argument('--boundary_loss_weight', type=float, default=0.3, help='Weight for boundary loss (lambda in total_loss = main + lambda * boundary)')
