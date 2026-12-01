@@ -153,6 +153,15 @@ def main(args=None, sam_args=None, saver=None):
         model = get_standard_model(args)
         print('*'*80)
     model = model.to(device)
+
+    # ═══ MULTI-GPU ═══
+    use_multi_gpu = args.get('multi_gpu', False) and torch.cuda.device_count() > 1
+    base_model = model
+    if use_multi_gpu:
+        model = torch.nn.DataParallel(model)
+        print(f"[MAIN] Multi-GPU: {torch.cuda.device_count()} GPUs | batch/GPU={args['Batch_size']//torch.cuda.device_count()}")
+    # ══════════════════
+
     model_params = sum(p.numel() for p in model.parameters())
     model_trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     model_memory_mb = sum(p.numel() * p.element_size() for p in model.parameters()) / (1024**2)
@@ -163,9 +172,9 @@ def main(args=None, sam_args=None, saver=None):
     if disable_bn: disable_batchnorm_running_stats(model)
 
     if config['trainable'] == 'aggregator':
-        for p in model.parameters(): p.requires_grad = False
-        for p in model.segmentor.parameters(): p.requires_grad = True
-        params_to_optimize = list(model.segmentor.parameters())
+        for p in base_model.parameters(): p.requires_grad = False
+        for p in base_model.segmentor.parameters(): p.requires_grad = True
+        params_to_optimize = list(base_model.segmentor.parameters())
     else:
         for p in model.parameters(): p.requires_grad = True
         params_to_optimize = list(model.parameters())    
@@ -185,12 +194,12 @@ def main(args=None, sam_args=None, saver=None):
     bytes_per_param = next(model.parameters()).element_size()
     param_mem_mb = n_total * bytes_per_param / (1024**2)
     grad_mem_mb  = n_trainable * bytes_per_param / (1024**2)
-    n_bb_tr  = sum(p.numel() for p in model.backbone.parameters() if p.requires_grad) if hasattr(model, 'backbone') else 0
-    n_bb     = sum(p.numel() for p in model.backbone.parameters()) if hasattr(model, 'backbone') else 0
-    n_dec_tr = sum(p.numel() for p in model.decoder.parameters() if p.requires_grad) if hasattr(model, 'decoder') else 0
-    n_dec    = sum(p.numel() for p in model.decoder.parameters()) if hasattr(model, 'decoder') else 0
-    n_seg_tr = sum(p.numel() for p in model.segmentor.parameters() if p.requires_grad) if getattr(model, 'segmentor', None) is not None else 0
-    n_seg    = sum(p.numel() for p in model.segmentor.parameters()) if getattr(model, 'segmentor', None) is not None else 0
+    n_bb_tr  = sum(p.numel() for p in base_model.backbone.parameters() if p.requires_grad) if hasattr(base_model, 'backbone') else 0
+    n_bb     = sum(p.numel() for p in base_model.backbone.parameters()) if hasattr(base_model, 'backbone') else 0
+    n_dec_tr = sum(p.numel() for p in base_model.decoder.parameters() if p.requires_grad) if hasattr(base_model, 'decoder') else 0
+    n_dec    = sum(p.numel() for p in base_model.decoder.parameters()) if hasattr(base_model, 'decoder') else 0
+    n_seg_tr = sum(p.numel() for p in base_model.segmentor.parameters() if p.requires_grad) if getattr(base_model, 'segmentor', None) is not None else 0
+    n_seg    = sum(p.numel() for p in base_model.segmentor.parameters()) if getattr(base_model, 'segmentor', None) is not None else 0
     has_aggregator = getattr(model, 'segmentor', None) is not None
     aggregator_status = 'N/A (no aggregator)' if not has_aggregator else 'trainable'
     print(f"[MAIN] {scenario_label}")
@@ -323,12 +332,12 @@ def main(args=None, sam_args=None, saver=None):
     scaler = torch.amp.GradScaler('cuda', enabled=use_amp)
     print(f"[MAIN] AMP enabled: {use_amp} (requested={requested_cuda_amp}, cuda_available={cuda_available}, device={device})\n")
 
-    train_context = {'dataloader': train_dataloader, 'model': model, 'sam': sam, 'optimizer': optimizer,
+    model_for_save = base_model if use_multi_gpu else model
+    train_context = {'dataloader': train_dataloader, 'model': model, 'base_model': base_model, 'sam': sam, 'optimizer': optimizer,
                      'device': device, 'args': args, 'saver': saver, 'scheduler': scheduler, 'scaler': scaler,
-                     'use_amp': use_amp,}
+                     'use_amp': use_amp, 'use_multi_gpu': use_multi_gpu,}
 
-    val_context = {'dataloader': val_dataloader, 'model': model, 'sam': sam, 'device': device, 'args': args, 'saver': saver, 'use_amp': use_amp}
-
+    val_context = {'dataloader': val_dataloader, 'model': model, 'base_model': base_model, 'sam': sam, 'device': device, 'args': args, 'saver': saver, 'use_amp': use_amp, 'use_multi_gpu': use_multi_gpu}
     total_start = time.time()
     for epoch in range(num_epochs):
         epoch_start = time.time()
@@ -387,13 +396,13 @@ def main(args=None, sam_args=None, saver=None):
         else: raise ValueError(f"Unsupported best_metric '{best_metric_name}'. Choose from: 'dice_exclude_background', 'dice_include_background', 'iou_exclude_background', 'iou_include_background'.")  
 
         if not np.isnan(metric) and metric > best:
-            saver.save_model(model, 'net_best', epoch, fixed_name=True)
+            saver.save_model(model_for_save, 'net_best', epoch, fixed_name=True)
             best = metric
             print(f'[MAIN] ✓ New best {best_metric_name} = {best:.4f} @ epoch {epoch}')
             saver.log_best(epoch, best)
         print()
 
-        if epoch % int(args.get('save_every', 10)) == 0 or epoch == num_epochs-1: saver.save_model(model, 'net_last', epoch, fixed_name=True)
+        if epoch % int(args.get('save_every', 10)) == 0 or epoch == num_epochs-1: saver.save_model(model_for_save, 'net_last', epoch, fixed_name=True)
         
     total_time = time.time() - total_start
     hours = int(total_time // 3600)
@@ -433,6 +442,7 @@ For usage examples, see README.md
     parser.add_argument('--sam_ckpt', type=str, default='sam_vit_b', choices = ['sam_vit_b', 'medsam_vit_b', 'sam_vit_h'], help='SAM checkpoint')
     parser.add_argument('--sam_version', type=str, default='vit_b', choices = ['vit_b', 'vit_h'], help='SAM version')
     parser.add_argument('--device', default='cuda', help="Device: 'cuda' or 'cpu'")
+    parser.add_argument('--multi_gpu', type=str2bool, default=False, help='Use DataParallel for multi-GPU training')
     parser.add_argument('--use_cuda_amp', type=str2bool, default=True, help='Use mixed precision training')
     parser.add_argument('--device_id', type=int, default=0, help='GPU index')
     parser.add_argument('--disable_batchnorm_running_stats', type=str2bool, default=False, help='Disable batchnorm running stats')
