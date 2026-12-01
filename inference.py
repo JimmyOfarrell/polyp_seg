@@ -42,7 +42,17 @@ def inference_dataloader(val_context, epoch):
     criterion_name = args['criterion']
     if criterion_name == 'dice': criterion = DiceLoss(include_background=include_bg, sigmoid=apply_sigm)
     elif criterion_name == 'dice_ce': criterion = DiceCELoss(include_background=include_bg, sigmoid=apply_sigm)
-    else: raise ValueError(f"Unsupported criterion '{criterion_name}'.")
+    elif criterion_name == 'dice_focal':
+        from monai.losses import DiceFocalLoss
+        criterion = DiceFocalLoss(include_background=include_bg, sigmoid=apply_sigm, lambda_dice=1.0, lambda_focal=1.0, gamma=2.0, alpha=0.5)
+    elif criterion_name == 'generalized_dice':
+        from monai.losses import GeneralizedDiceLoss
+        criterion = GeneralizedDiceLoss(include_background=include_bg, sigmoid=apply_sigm, w_type='square')
+    elif criterion_name == 'tversky':
+        from monai.losses import TverskyLoss
+        criterion = TverskyLoss(include_background=include_bg, sigmoid=apply_sigm, alpha=0.3, beta=0.7)
+    else: raise ValueError(f"Unsupported criterion '{criterion_name}'. Choose from: 'dice', 'dice_ce'.")
+    
 
 
     dice_list_incl, dice_list_excl = [], []
