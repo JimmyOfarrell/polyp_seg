@@ -13,72 +13,77 @@ import matplotlib.pyplot as plt
 
 
 class Saver:
-    def __init__(self, output_folder, args):
+    def __init__(self, output_folder, args, experiment_dir_override=None):
         self.experiment_name = args['experiment_name']
-        self.wandb_mode, self.wandb_project, self.wandb_entity = args['wandb_mode'], args['wandb_project'], args['wandb_entity']
+        self.wandb_mode, self.wandb_project, self.wandb_entity = (
+            args['wandb_mode'], args['wandb_project'], args['wandb_entity'])
         self.wandb_tags = args['wandb_tags']
-        if self.wandb_mode not in {"online", "offline", "disabled"}: raise ValueError(f"Unsupported wandb_mode: {self.wandb_mode!r}")
+        if self.wandb_mode not in {"online", "offline", "disabled"}:
+            raise ValueError(f"Unsupported wandb_mode: {self.wandb_mode!r}")
 
         self.metrics_table, self.columns, self.rows = None, None, []
-
         self.wandb_enabled = False
-        self.wandb_run = self.wandb_run_id = self.wandb_run_dir = self.wandb_project_url = self.wandb_run_url = self.wandb_info = None
-         
+        self.wandb_run = self.wandb_run_id = self.wandb_run_dir = None
+        self.wandb_project_url = self.wandb_run_url = self.wandb_info = None
         self.best_csv_file = None
 
         os.makedirs(output_folder, exist_ok=True)
-        timestamp_str = datetime.now().strftime('%Y%m%d_%H%M%S')
-        self.experiment_dir = os.path.join(output_folder, f'run-{timestamp_str}-{self.experiment_name}')
+
+        # ---- Resume vs. fresh dir ----
+        if experiment_dir_override and os.path.isdir(experiment_dir_override):
+            self.experiment_dir = experiment_dir_override
+            print(f"[SAVER] Resuming into existing dir: {self.experiment_dir}")
+        else:
+            timestamp_str = datetime.now().strftime('%Y%m%d_%H%M%S')
+            self.experiment_dir = os.path.join(
+                output_folder, f'run-{timestamp_str}-{self.experiment_name}')
+            print(f"[SAVER] New experiment dir: {self.experiment_dir}")
+
         os.makedirs(self.experiment_dir, exist_ok=True)
-        print(f"[SAVER] Config | experiment={self.experiment_name} | wandb_mode={self.wandb_mode} | wandb_project={self.wandb_project} | wandb_tags={self.wandb_tags}")
-        print(f"[SAVER] Experiment directory created: {self.experiment_dir}")
+        print(f"[SAVER] Config | experiment={self.experiment_name} | "
+            f"wandb_mode={self.wandb_mode} | wandb_project={self.wandb_project}")
 
         self.writer = SummaryWriter(str(self.experiment_dir), flush_secs=30)
-        print(f"[SAVER] TensorBoard writer initialized | flush_secs=30")
 
+        # ---- metrics.csv — append if exists, else write header ----
         self.metrics_csv_file = os.path.join(self.experiment_dir, 'metrics.csv')
-        with open(self.metrics_csv_file, 'w', encoding='utf-8', newline='') as f: csv.writer(f).writerow(['metric', 'epoch', 'value'])
-        print(f"[SAVER] Metrics CSV created: {self.metrics_csv_file}")
+        if not os.path.isfile(self.metrics_csv_file):
+            with open(self.metrics_csv_file, 'w', encoding='utf-8', newline='') as f:
+                csv.writer(f).writerow(['metric', 'epoch', 'value'])
 
         self.ckpt_dir = os.path.join(self.experiment_dir, 'ckpt')
-        self.vis_dir  = os.path.join(self.experiment_dir, 'vis')
+        self.vis_dir = os.path.join(self.experiment_dir, 'vis')
         os.makedirs(self.ckpt_dir, exist_ok=True)
-        os.makedirs(self.vis_dir,  exist_ok=True)
-        print(f"[SAVER] Checkpoint directory created: {self.ckpt_dir}")
-        print(f"[SAVER] Visualization directory created: {self.vis_dir}\n")
+        os.makedirs(self.vis_dir, exist_ok=True)
 
+        # ---- W&B init (same as before) ----
         try:
             wandb_settings = wandb.Settings(mode=self.wandb_mode, project=self.wandb_project)
-            self.wandb_run = wandb.init(settings=wandb_settings, entity=self.wandb_entity, tags=self.wandb_tags, name=self.experiment_name, config=args, dir=self.experiment_dir)
+            self.wandb_run = wandb.init(
+                settings=wandb_settings, entity=self.wandb_entity,
+                tags=self.wandb_tags, name=self.experiment_name,
+                config=args, dir=self.experiment_dir)
             self.wandb_enabled = (self.wandb_mode != 'disabled') and (self.wandb_run is not None)
-                
             if self.wandb_enabled:
                 self.wandb_run_id = self.wandb_run.id
                 self.wandb_run_dir = self.wandb_run.dir
                 self.wandb_project_url = self.wandb_run.project_url
                 self.wandb_run_url = self.wandb_run.url
-
-                print(f"[SAVER] Weights & Biases (W&B) Initialized:")
-                print(f"[SAVER] {'Project Name':<14}: {self.wandb_project}")
-                print(f"[SAVER] {'Run Name':<14}: {self.experiment_name}")
-                print(f"[SAVER] {'Run ID':<14}: {self.wandb_run_id}")
-                print(f"[SAVER] {'Local Dir':<14}: {self.wandb_run_dir}")
-                print(f"[SAVER] {'Project URL':<14}: {self.wandb_project_url}")
-                print(f"[SAVER] {'Run URL':<14}: {self.wandb_run_url}\n")
-
-                self.wandb_info = {'project_name': self.wandb_project,
-                                   'run_name': self.experiment_name,
-                                   'run_id': self.wandb_run_id,
-                                   'local_dir': self.wandb_run_dir,
-                                   'project_url': self.wandb_project_url,
-                                   'run_url': self.wandb_run_url}
-
-            else: print(f"[SAVER] W&B logging inactive | mode={self.wandb_mode}\n")
+                self.wandb_info = {
+                    'project_name': self.wandb_project,
+                    'run_name': self.experiment_name,
+                    'run_id': self.wandb_run_id,
+                    'local_dir': self.wandb_run_dir,
+                    'project_url': self.wandb_project_url,
+                    'run_url': self.wandb_run_url,
+                }
+                print(f"[SAVER] W&B: run_id={self.wandb_run_id} | {self.wandb_run_url}")
+            else:
+                print(f"[SAVER] W&B logging inactive | mode={self.wandb_mode}")
         except Exception as e:
             self.wandb_enabled = False
             self.wandb_run = None
-            print(f"[WARNING] W&B initialization failed | error={type(e).__name__}: {e}")
-            print(f"[SAVER] Continuing with local logging only.\n")   
+            print(f"[WARNING] W&B init failed: {type(e).__name__}: {e}")   
 
     def log_cmd(self, cmd):
         print(f"[SAVER] Command: {cmd}")
@@ -114,9 +119,13 @@ class Saver:
 
     def create_best_csv(self, best_metric):
         self.best_csv_file = os.path.join(self.experiment_dir, 'best.csv')
-        with open(self.best_csv_file, 'w', encoding='utf-8', newline='') as f: csv.writer(f).writerow(['epoch', best_metric])
-        print(f"[SAVER] Best CSV created: {self.best_csv_file}")
-       
+        if not os.path.isfile(self.best_csv_file):
+            with open(self.best_csv_file, 'w', encoding='utf-8', newline='') as f:
+                csv.writer(f).writerow(['epoch', best_metric])
+            print(f"[SAVER] Best CSV created: {self.best_csv_file}")
+        else:
+            print(f"[SAVER] Best CSV exists (will append): {self.best_csv_file}")
+               
     def log_scalar(self, name, value, iter_n, log_to_csv=True):
         self.writer.add_scalar(name, value, iter_n)
         if self.wandb_enabled:

@@ -339,7 +339,31 @@ def main(args=None, sam_args=None, saver=None):
 
     val_context = {'dataloader': val_dataloader, 'model': model, 'base_model': base_model, 'sam': sam, 'device': device, 'args': args, 'saver': saver, 'use_amp': use_amp, 'use_multi_gpu': use_multi_gpu}
     total_start = time.time()
-    for epoch in range(num_epochs):
+    # ═══════════════════════════════════════════════════════════════════════
+    # RESUME: load checkpoint if requested (must be AFTER scaler, model, opt, sched)
+    # ═══════════════════════════════════════════════════════════════════════
+    from utils.checkpoint_utils import (
+        get_checkpoint_path, save_checkpoint, load_checkpoint_into)
+
+    checkpoint_root = args.get('checkpoint_root',
+                            os.path.join(os.path.dirname(os.path.abspath(__file__)), 'checkpoints'))
+    checkpoint_path = get_checkpoint_path(checkpoint_root, args['experiment_name'])
+
+    start_epoch = 0
+    if args.get('resume', False) and os.path.isfile(checkpoint_path):
+        ckpt = load_checkpoint_into(
+            checkpoint_path, model, optimizer, scheduler, scaler,
+            restore_rng=True)
+        if ckpt is not None:
+            start_epoch = int(ckpt['epoch']) + 1
+            best = float(ckpt['best_metric'])
+            print(f"[RESUME] ✓ Loaded {checkpoint_path}")
+            print(f"[RESUME]   Resuming from epoch {start_epoch} | best_{best_metric_name}={best:.4f}")
+        else:
+            print(f"[RESUME] ⚠ Checkpoint exists but load failed — starting fresh")
+    elif args.get('resume', False):
+        print(f"[RESUME] No checkpoint found at {checkpoint_path} — starting fresh")
+    for epoch in range(start_epoch, num_epochs):
         epoch_start = time.time()
         train_metrics = train_single_epoch(train_context, epoch)
         train_time = time.time() - epoch_start
@@ -403,6 +427,19 @@ def main(args=None, sam_args=None, saver=None):
         print()
 
         if epoch % int(args.get('save_every', 10)) == 0 or epoch == num_epochs-1: saver.save_model(model_for_save, 'net_last', epoch, fixed_name=True)
+        try:
+            save_checkpoint(
+                path=checkpoint_path,
+                epoch=epoch,
+                model=model,
+                optimizer=optimizer,
+                scheduler=scheduler,
+                scaler=scaler,
+                best_metric=best,
+                best_metric_name=best_metric_name,
+                experiment_dir=saver.experiment_dir,
+            )
+        except Exception as e: print(f"[CHECKPOINT] ⚠ Save failed at epoch {epoch}: {e}")
         
     total_time = time.time() - total_start
     hours = int(total_time // 3600)
@@ -495,7 +532,6 @@ For usage examples, see README.md
     parser.add_argument('--threshold_discretize', type=float, default=0.5, help='Threshold for binarization')
     parser.add_argument('--include_background', type=str2bool, default=False, help='Include background class in loss')
     parser.add_argument('--criterion', type=str, default='dice_ce', help='Loss function')
-    # Boundary Loss
     parser.add_argument('--use_boundary_loss', type=str2bool, default=False, help='Use auxiliary boundary loss for boundary-aware training')
     parser.add_argument('--boundary_loss_weight', type=float, default=0.3, help='Weight for boundary loss (lambda in total_loss = main + lambda * boundary)')
     parser.add_argument('--boundary_kernel_size', type=int, default=3, help='Kernel size for morphological boundary extraction (3 or 5)')
@@ -503,6 +539,13 @@ For usage examples, see README.md
     parser.add_argument('--save_train_images', type=str2bool, default=True, help='Save training images to WandB')
     parser.add_argument('--save_val_images', type=str2bool, default=True, help='Save validation images to WandB')
     parser.add_argument('--save_every', type=int, default=10, help='Save net_last checkpoint every N epochs (also saves at last epoch)')
+    parser.add_argument('--resume', type=str2bool, default=False,
+                    help='Resume training from last checkpoint if exists')
+    parser.add_argument('--checkpoint_root', type=str,
+                    default=os.path.join(PROJECT_DIR, 'checkpoints'),
+                    help='Directory for resume checkpoints')
+    parser.add_argument('--experiment_dir_override', type=str, default=None,
+                    help='Force Saver to write into this existing dir (for resume)')
 
     print(parser.description)
     args = vars(parser.parse_args())
@@ -513,7 +556,10 @@ For usage examples, see README.md
     set_seed(seed=seed, strict=strict)
 
     output_root = os.path.join(PROJECT_DIR, 'results')
-    saver = Saver(output_folder=output_root, args=args)
+    saver = Saver(
+    output_folder=output_root,
+    args=args,
+    experiment_dir_override=args.get('experiment_dir_override'))
     cmd = f"{sys.executable} " + " ".join(shlex.quote(arg) for arg in sys.argv)
     saver.log_cmd(cmd)
 
