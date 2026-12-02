@@ -363,7 +363,11 @@ def main(args=None, sam_args=None, saver=None):
             print(f"[RESUME] ⚠ Checkpoint exists but load failed — starting fresh")
     elif args.get('resume', False):
         print(f"[RESUME] No checkpoint found at {checkpoint_path} — starting fresh")
+    stop_at_epoch = args.get('stop_at_epoch', None)    
     for epoch in range(start_epoch, num_epochs):
+        if stop_at_epoch is not None and epoch >= stop_at_epoch:
+            print(f"[STOP] Reached stop_at_epoch={stop_at_epoch}, breaking out")
+            break
         epoch_start = time.time()
         train_metrics = train_single_epoch(train_context, epoch)
         train_time = time.time() - epoch_start
@@ -438,6 +442,7 @@ def main(args=None, sam_args=None, saver=None):
                 best_metric=best,
                 best_metric_name=best_metric_name,
                 experiment_dir=saver.experiment_dir,
+                wandb_run_id=saver.wandb_run_id,
             )
         except Exception as e: print(f"[CHECKPOINT] ⚠ Save failed at epoch {epoch}: {e}")
         
@@ -546,6 +551,10 @@ For usage examples, see README.md
                     help='Directory for resume checkpoints')
     parser.add_argument('--experiment_dir_override', type=str, default=None,
                     help='Force Saver to write into this existing dir (for resume)')
+    parser.add_argument('--stop_at_epoch', type=int, default=None,
+                    help='Stop training at this epoch (for splitting a long run across sessions)')
+    parser.add_argument('--wandb_run_id', type=str, default=None,
+                    help='W&B run id to resume (auto-filled by wrapper on resume)')
 
     print(parser.description)
     args = vars(parser.parse_args())
@@ -556,10 +565,37 @@ For usage examples, see README.md
     set_seed(seed=seed, strict=strict)
 
     output_root = os.path.join(PROJECT_DIR, 'results')
+    # ═══════════════════════════════════════════════════════════════════
+    # W&B RESUME: peek at checkpoint BEFORE Saver is created
+    # (because Saver.__init__ calls wandb.init and needs the previous run_id)
+    # ═══════════════════════════════════════════════════════════════════
+    wandb_run_id_override = None
+    if args.get('wandb_run_id'):
+        # صریحاً از CLI پاس داده شده
+        wandb_run_id_override = args['wandb_run_id']
+        print(f"[MAIN] W&B run_id provided via CLI: {wandb_run_id_override}")
+    elif args.get('resume', False):
+        # از checkpoint بخوان
+        ckpt_root = args.get('checkpoint_root', os.path.join(PROJECT_DIR, 'checkpoints'))
+        ckpt_peek_path = os.path.join(ckpt_root, f"{args['experiment_name']}_last.pth")
+        if os.path.isfile(ckpt_peek_path):
+            try:
+                import torch as _torch
+                peek = _torch.load(ckpt_peek_path, map_location='cpu', weights_only=False)
+                wandb_run_id_override = peek.get('wandb_run_id')
+                if wandb_run_id_override:
+                    print(f"[MAIN] W&B run_id from checkpoint: {wandb_run_id_override}")
+                else:
+                    print(f"[MAIN] Checkpoint has no wandb_run_id — starting new W&B run")
+            except Exception as e:
+                print(f"[MAIN] Could not peek checkpoint for W&B: {e}")
+        else:
+            print(f"[MAIN] No checkpoint to peek — starting fresh W&B run")
     saver = Saver(
     output_folder=output_root,
     args=args,
-    experiment_dir_override=args.get('experiment_dir_override'))
+    experiment_dir_override=args.get('experiment_dir_override'),
+    wandb_run_id=wandb_run_id_override)
     cmd = f"{sys.executable} " + " ".join(shlex.quote(arg) for arg in sys.argv)
     saver.log_cmd(cmd)
 

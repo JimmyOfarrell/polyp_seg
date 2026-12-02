@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 
 
 class Saver:
-    def __init__(self, output_folder, args, experiment_dir_override=None):
+    def __init__(self, output_folder, args, experiment_dir_override=None, wandb_run_id=None):
         self.experiment_name = args['experiment_name']
         self.wandb_mode, self.wandb_project, self.wandb_entity = (
             args['wandb_mode'], args['wandb_project'], args['wandb_entity'])
@@ -58,17 +58,35 @@ class Saver:
 
         # ---- W&B init (same as before) ----
         try:
-            wandb_settings = wandb.Settings(mode=self.wandb_mode, project=self.wandb_project)
-            self.wandb_run = wandb.init(
-                settings=wandb_settings, entity=self.wandb_entity,
-                tags=self.wandb_tags, name=self.experiment_name,
-                config=args, dir=self.experiment_dir)
+            init_kwargs = {
+                "settings": wandb.Settings(mode=self.wandb_mode, project=self.wandb_project),
+                "entity": self.wandb_entity,
+                "tags": self.wandb_tags,
+                "name": self.experiment_name,
+                "config": args,
+                "dir": self.experiment_dir,
+            }
+            if wandb_run_id:
+                init_kwargs["id"] = wandb_run_id
+                init_kwargs["resume"] = "allow"      # "allow" امن‌تر از "must" است
+                print(f"[SAVER] Resuming W&B run: {wandb_run_id}")
+
+            self.wandb_run = wandb.init(**init_kwargs)
             self.wandb_enabled = (self.wandb_mode != 'disabled') and (self.wandb_run is not None)
+
             if self.wandb_enabled:
-                self.wandb_run_id = self.wandb_run.id
+                self.wandb_run_id = self.wandb_run.id             # ← id واقعی (جدید یا ادامه‌یافته)
                 self.wandb_run_dir = self.wandb_run.dir
                 self.wandb_project_url = self.wandb_run.project_url
                 self.wandb_run_url = self.wandb_run.url
+
+                print(f"[SAVER] W&B Initialized:")
+                print(f"[SAVER] {'Project Name':<14}: {self.wandb_project}")
+                print(f"[SAVER] {'Run Name':<14}: {self.experiment_name}")
+                print(f"[SAVER] {'Run ID':<14}: {self.wandb_run_id}")
+                print(f"[SAVER] {'Local Dir':<14}: {self.wandb_run_dir}")
+                print(f"[SAVER] {'Run URL':<14}: {self.wandb_run_url}\n")
+
                 self.wandb_info = {
                     'project_name': self.wandb_project,
                     'run_name': self.experiment_name,
@@ -77,13 +95,14 @@ class Saver:
                     'project_url': self.wandb_project_url,
                     'run_url': self.wandb_run_url,
                 }
-                print(f"[SAVER] W&B: run_id={self.wandb_run_id} | {self.wandb_run_url}")
             else:
-                print(f"[SAVER] W&B logging inactive | mode={self.wandb_mode}")
+                print(f"[SAVER] W&B logging inactive | mode={self.wandb_mode}\n")
         except Exception as e:
             self.wandb_enabled = False
             self.wandb_run = None
-            print(f"[WARNING] W&B init failed: {type(e).__name__}: {e}")   
+            self.wandb_run_id = None
+            print(f"[WARNING] W&B initialization failed | error={type(e).__name__}: {e}")
+            print(f"[SAVER] Continuing with local logging only.\n")   
 
     def log_cmd(self, cmd):
         print(f"[SAVER] Command: {cmd}")
@@ -125,7 +144,7 @@ class Saver:
             print(f"[SAVER] Best CSV created: {self.best_csv_file}")
         else:
             print(f"[SAVER] Best CSV exists (will append): {self.best_csv_file}")
-               
+
     def log_scalar(self, name, value, iter_n, log_to_csv=True):
         self.writer.add_scalar(name, value, iter_n)
         if self.wandb_enabled:

@@ -15,8 +15,8 @@ def get_checkpoint_path(checkpoint_root, experiment_name):
 
 def save_checkpoint(path, epoch, model, optimizer, scheduler, scaler,
                     best_metric, best_metric_name, experiment_dir,
-                    extra=None):
-    """Atomically save a resume checkpoint (write .tmp then os.replace)."""
+                    wandb_run_id=None, extra=None):
+    """Atomically save a resume checkpoint. Includes W&B run id for continuation."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + '.tmp'
 
@@ -29,6 +29,7 @@ def save_checkpoint(path, epoch, model, optimizer, scheduler, scaler,
         'best_metric': float(best_metric),
         'best_metric_name': str(best_metric_name),
         'experiment_dir': str(experiment_dir),
+        'wandb_run_id': wandb_run_id,          # ← NEW
         'rng': {
             'python': random.getstate(),
             'numpy': np.random.get_state(),
@@ -39,7 +40,7 @@ def save_checkpoint(path, epoch, model, optimizer, scheduler, scaler,
     }
     torch.save(state, tmp)
     os.replace(tmp, path)
-    print(f'[CHECKPOINT] Saved @ epoch {epoch} → {path}')
+    print(f'[CHECKPOINT] Saved @ epoch {epoch} → {path} | wandb_run_id={wandb_run_id}')
 
 
 def peek_checkpoint(path):
