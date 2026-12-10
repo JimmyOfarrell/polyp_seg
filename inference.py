@@ -51,9 +51,27 @@ def inference_dataloader(val_context, epoch):
     elif criterion_name == 'tversky':
         from monai.losses import TverskyLoss
         criterion = TverskyLoss(include_background=include_bg, sigmoid=apply_sigm, alpha=0.3, beta=0.7)
-    else: raise ValueError(f"Unsupported criterion '{criterion_name}'. Choose from: 'dice', 'dice_ce'.")
-    
-
+    # ═══ NEW: GeneralizedDiceFocalLoss ═══
+    elif criterion_name == 'generalized_dice_focal':
+        from monai.losses import GeneralizedDiceFocalLoss
+        criterion = GeneralizedDiceFocalLoss(
+            include_background=include_bg,
+            sigmoid=apply_sigm,
+            w_type='square',
+            gamma=2.0,
+            lambda_gdl=1.0,
+            lambda_focal=1.0,
+        )
+    # ═══ NEW: FocalLoss (standalone) ═══
+    elif criterion_name == 'focal':
+        from monai.losses import FocalLoss
+        criterion = FocalLoss(
+            include_background=include_bg,
+            gamma=2.0,
+            alpha=None,
+        )
+    # ═════════════════════════════════════
+    else: raise ValueError(f"Unsupported criterion '{criterion_name}'. Choose from: 'dice', 'dice_ce', 'dice_focal', 'generalized_dice', 'tversky', 'generalized_dice_focal', 'focal'.")
 
     dice_list_incl, dice_list_excl = [], []
     iou_list_incl, iou_list_excl = [], []

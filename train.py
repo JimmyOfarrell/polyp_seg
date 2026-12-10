@@ -58,17 +58,59 @@ def train_single_epoch(train_context, epoch):
     elif criterion_name == 'tversky':
         from monai.losses import TverskyLoss
         criterion = TverskyLoss(include_background=include_bg, sigmoid=apply_sigm, alpha=0.3, beta=0.7)
-    else: raise ValueError(f"Unsupported criterion '{criterion_name}'. Choose from: 'dice', 'dice_ce'.")
-
+    # ═══ NEW: GeneralizedDiceFocalLoss ═══
+    elif criterion_name == 'generalized_dice_focal':
+        from monai.losses import GeneralizedDiceFocalLoss
+        criterion = GeneralizedDiceFocalLoss(
+            include_background=include_bg,
+            sigmoid=apply_sigm,
+            w_type='square',
+            gamma=2.0,
+            lambda_gdl=1.0,
+            lambda_focal=1.0,
+        )
+    # ═══ NEW: FocalLoss (standalone) ═══
+    elif criterion_name == 'focal':
+        from monai.losses import FocalLoss
+        criterion = FocalLoss(
+            include_background=include_bg,
+            gamma=2.0,
+            alpha=None,
+        )
+    # ═════════════════════════════════════
+    else: raise ValueError(f"Unsupported criterion '{criterion_name}'. Choose from: 'dice', 'dice_ce', 'dice_focal', 'generalized_dice', 'tversky', 'generalized_dice_focal', 'focal'.")
     # ═══════════════════════════════════════════════════════
     # NEW: Boundary Loss setup
     # ═══════════════════════════════════════════════════════
     use_boundary_loss = args.get('use_boundary_loss', False)
     if use_boundary_loss:
-        from utils.boundary_loss import BoundaryLoss
-        boundary_loss_fn = BoundaryLoss(kernel_size=args.get('boundary_kernel_size', 3), loss_weight=1.0)
+        from utils.boundary_loss import BoundaryLoss, CompositeBoundaryLoss
+        boundary_method = args.get('boundary_method', 'morph')
+        boundary_loss_type = args.get('boundary_loss_type', 'bce')
+        boundary_kernel = args.get('boundary_kernel_size', 3)
         boundary_weight = args.get('boundary_loss_weight', 0.3)
-        print(f"[TRAIN] Boundary loss enabled | weight={boundary_weight} | kernel={args.get('boundary_kernel_size', 3)}")
+        boundary_class_balanced = args.get('boundary_class_balanced', True)
+
+        # Use composite loss if multiple methods specified
+        methods_str = args.get('boundary_methods', '')
+        if methods_str:
+            methods = [m.strip() for m in methods_str.split(',')]
+            loss_types = [l.strip() for l in args.get('boundary_loss_types', 'bce').split(',')]
+            weights = [float(w.strip()) for w in args.get('boundary_weights', '1.0').split(',')]
+            boundary_loss_fn = CompositeBoundaryLoss(
+                loss_weight=1.0, methods=methods, loss_types=loss_types, weights=weights
+            )
+            print(f"[TRAIN] Composite boundary loss | methods={methods} | loss_types={loss_types} | weights={weights}")
+        else:
+            boundary_loss_fn = BoundaryLoss(
+                kernel_size=boundary_kernel,
+                loss_weight=1.0,
+                method=boundary_method,
+                loss_type=boundary_loss_type,
+                class_balanced=boundary_class_balanced
+            )
+            print(f"[TRAIN] Boundary loss enabled | weight={boundary_weight} | kernel={boundary_kernel} | "
+                  f"method={boundary_method} | type={boundary_loss_type} | class_balanced={boundary_class_balanced}")
     # ═══════════════════════════════════════════════════════
 
     total_batches = len(train_dataloader)
