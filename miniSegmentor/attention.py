@@ -165,9 +165,9 @@ class ChannelSelfAttention(nn.Module):
             attn = attn * self.temperature
         attn = attn.softmax(dim=-1)
         out = attn @ v                             # B, heads, c_h, N
-        out = out.reshape(b, c, h, w)
+        out = out.reshape(b, c, h, w).to(x.dtype)
         out = self.proj_out(out)
-        return x + out
+        return x + out.to(x.dtype)
 
 
 class SpatialSelfAttention(nn.Module):
@@ -218,8 +218,9 @@ class SpatialSelfAttention(nn.Module):
         out = out.transpose(-2, -1).reshape(b, c, hp, wp)
         if (hp, wp) != (h, w):
             out = F.interpolate(out, size=(h, w), mode='bilinear', align_corners=False)
+        out = out.to(x.dtype)
         out = self.proj_out(out)
-        return x + out
+        return x + out.to(x.dtype)
 
 
 # ---------------------------------------------------------------------------
@@ -355,8 +356,10 @@ class BoundarySensitiveAttention(nn.Module):
                 i_idx = interior_mask[i, 0] > 0.5
                 if not (b_idx.any() and i_idx.any()):
                     continue
-                fb = x_norm[i][:, b_idx].transpose(0, 1)   # (Nb, C)
-                fi = x_norm[i][:, i_idx].transpose(0, 1)   # (Ni, C)
+                # Compute attention in float32 for numerical stability under AMP,
+                # then cast back to the feature dtype before the in-place scatter.
+                fb = x_norm[i][:, b_idx].transpose(0, 1).float()   # (Nb, C)
+                fi = x_norm[i][:, i_idx].transpose(0, 1).float()   # (Ni, C)
                 q = fb.reshape(-1, self.heads, self.c_per_head).permute(1, 0, 2)  # (heads, Nb, c_h)
                 k = fi.reshape(-1, self.heads, self.c_per_head).permute(1, 0, 2)  # (heads, Ni, c_h)
                 v = k
@@ -366,14 +369,15 @@ class BoundarySensitiveAttention(nn.Module):
                 o = attn @ v + q                                        # (heads, Nb, c_h)
                 o = o.permute(1, 0, 2).reshape(-1, c)                   # (Nb, C)
                 sample_fs = x_norm.new_zeros(c, h, w)
-                sample_fs[:, b_idx] = o.transpose(0, 1)
+                sample_fs[:, b_idx] = o.transpose(0, 1).to(sample_fs.dtype)
                 fs[i] = sample_fs
-            out = out + self.proj_sa(fs)
+            out = out + self.proj_sa(fs).to(out.dtype)
 
         # ---------------- channel branch ----------------
         if self.use_channel:
-            y1 = x_norm * (1.0 - interior_mask)   # boundary + background
-            y2 = x_norm * (1.0 - boundary_mask)   # interior + background
+            # float32 math for AMP/Half safety
+            y1 = x_norm.float() * (1.0 - interior_mask)   # boundary + background
+            y2 = x_norm.float() * (1.0 - boundary_mask)   # interior + background
             n = h * w
             q = y1.flatten(2).reshape(b, self.heads, self.c_per_head, n)
             k = y2.flatten(2).reshape(b, self.heads, self.c_per_head, n)
@@ -382,8 +386,8 @@ class BoundarySensitiveAttention(nn.Module):
             q = F.normalize(q, dim=-1)
             k = F.normalize(k, dim=-1)
             attn = torch.softmax(q @ k.transpose(-2, -1), dim=-1)  # (B, heads, c_h, c_h)
-            o = (attn @ v).reshape(b, c, h, w)
-            out = out + self.proj_ca(o)
+            o = (attn @ v).reshape(b, c, h, w).to(x.dtype)
+            out = out + self.proj_ca(o).to(out.dtype)
 
         return out
 
