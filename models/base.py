@@ -1,7 +1,10 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from miniSegmentor.aggregator import PointwiseCNN, ConvUpsample, TransposeConvUpsample, ConvTwoUpsample, DeepConvUpsample
+from miniSegmentor.aggregator import (
+    PointwiseCNN, ConvUpsample, TransposeConvUpsample, ConvTwoUpsample,
+    DeepConvUpsample, build_aggregator,
+)
 
 class ModelEmb2DNet(nn.Module):
     is_segmentor = False
@@ -29,12 +32,36 @@ class Segmentor2DNet(nn.Module):
     def init_segmentor_head(self, segmentor_type, in_channels=256):
         input_size = int(self.args['input_size'])
         factors = list(self.args['upsample_factor_list'])
-        if segmentor_type == 'PointwiseConv': self.segmentor = PointwiseCNN(in_channels=in_channels, out_channels=self.out_channels,output_size=(input_size, input_size))
-        elif segmentor_type == 'ConvUpsample': self.segmentor = ConvUpsample(in_channels=in_channels, out_channels=self.out_channels, upsample_factors=factors)
-        elif segmentor_type == 'TransposeConvUpsample': self.segmentor = TransposeConvUpsample(in_channels=in_channels, out_channels=self.out_channels, upsample_factors=factors)
-        elif segmentor_type == 'ConvTwoUpsample': self.segmentor = ConvTwoUpsample(in_channels=in_channels, out_channels=self.out_channels, upsample_factors=factors, relu=True)
-        elif segmentor_type == 'DeepConvUpsample': self.segmentor = DeepConvUpsample(in_channels=in_channels, out_channels=self.out_channels, upsample_factors=factors)
-        else: raise ValueError(f"Segmentor '{segmentor_type}' not implemented. Choose from: PointwiseConv, ConvUpsample, TransposeConvUpsample, ConvTwoUpsample, DeepConvUpsample.")
+
+        attention = (self.args.get('aggregator_attention', 'none') or 'none').lower()
+        attention_where = self.args.get('attention_where', 'input')
+        attention_heads = int(self.args.get('attention_heads', 8))
+        attention_kwargs = {
+            'spatial_downsample': int(self.args.get('spatial_downsample', 4)),
+            'spatial_max_tokens': int(self.args.get('spatial_max_tokens', 1024)),
+            'reduction': int(self.args.get('attention_reduction', 16)),
+            'cbam_kernel_size': int(self.args.get('attention_kernel_size', 7)),
+        }
+        bsa_kwargs = {
+            'iterations': int(self.args.get('bsa_iterations', 4)),
+            'threshold': float(self.args.get('bsa_threshold', 0.5)),
+            'kernel_size': int(self.args.get('bsa_kernel_size', 3)),
+            'use_spatial': bool(self.args.get('bsa_use_spatial', True)),
+            'use_channel': bool(self.args.get('bsa_use_channel', True)),
+        }
+        self.aggregator_attention = attention
+        self.segmentor = build_aggregator(
+            segmentor_type=segmentor_type,
+            in_channels=in_channels,
+            out_channels=self.out_channels,
+            output_size=(input_size, input_size),
+            upsample_factors=factors,
+            attention=attention,
+            attention_where=attention_where,
+            attention_heads=attention_heads,
+            attention_kwargs=attention_kwargs,
+            bsa_kwargs=bsa_kwargs,
+        )
 
         n_params = sum(p.numel() for p in self.segmentor.parameters())
         print(f"[SEGMENTOR] Aggregator Summary: {segmentor_type}")
@@ -42,6 +69,9 @@ class Segmentor2DNet(nn.Module):
         print(f"{'Property':<22} | {'Value'}")
         print("-" * 58)
         print(f"{'Type':<22} | {segmentor_type}")
+        print(f"{'Attention':<22} | {attention}" + (f" (where={attention_where}, heads={attention_heads})" if attention != 'none' else ""))
+        if attention == 'bsa':
+            print(f"{'BSA settings':<22} | iter={bsa_kwargs['iterations']}, thr={bsa_kwargs['threshold']}, k={bsa_kwargs['kernel_size']}, spatial={bsa_kwargs['use_spatial']}, channel={bsa_kwargs['use_channel']}")
         print(f"{'Input channels':<22} | {in_channels}")
         print(f"{'Output channels':<22} | {self.out_channels}")
 
